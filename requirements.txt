@@ -6,3 +6,4 @@ feedparser
 openai
 python-dotenv
 requests
+psycopg[binary]

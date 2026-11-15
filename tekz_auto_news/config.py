@@ -28,6 +28,7 @@ class Settings:
     sources_path: Path
     log_level: str
     telegram_additional_chat_id: str | None = None
+    supabase_database_url: str | None = None
 
 
 def _positive_int(name: str, default: int, *, minimum: int = 1) -> int:
@@ -107,6 +108,12 @@ def load_settings() -> Settings:
     except ZoneInfoNotFoundError as exc:
         raise ValueError("PUBLISH_TIMEZONE must be a valid IANA timezone name.") from exc
 
+    supabase_database_url = os.getenv("SUPABASE_DATABASE_URL", "").strip()
+    if supabase_database_url:
+        scheme = urlsplit(supabase_database_url).scheme.lower()
+        if scheme not in {"postgres", "postgresql"}:
+            raise ValueError("SUPABASE_DATABASE_URL must be a PostgreSQL connection URL.")
+
     additional_chat_id = os.getenv("TELEGRAM_ADDITIONAL_CHAT_ID", "@basltek").strip()
     return Settings(
         openrouter_api_key=os.environ["OPENROUTER_API_KEY"].strip(),
@@ -128,4 +135,5 @@ def load_settings() -> Settings:
         telegram_additional_chat_id=(
             _normalize_telegram_chat_id(additional_chat_id) if additional_chat_id else None
         ),
+        supabase_database_url=supabase_database_url or None,
     )

@@ -240,7 +240,11 @@ def main() -> None:
     signal.signal(signal.SIGINT, _handle_shutdown)
     signal.signal(signal.SIGTERM, _handle_shutdown)
 
-    database = NewsDatabase(settings.database_path)
+    database = NewsDatabase(settings.database_path, settings.supabase_database_url)
+    logger.info(
+        "News history database selected: %s.",
+        "Supabase PostgreSQL" if database.backend == "supabase" else "local SQLite",
+    )
     rewriter = ArabicNewsRewriter(settings.openrouter_api_key, settings.openrouter_model)
     publisher = TelegramPublisher(
         settings.telegram_bot_token,
