@@ -109,10 +109,13 @@ def load_settings() -> Settings:
         raise ValueError("PUBLISH_TIMEZONE must be a valid IANA timezone name.") from exc
 
     supabase_database_url = os.getenv("SUPABASE_DATABASE_URL", "").strip()
-    if supabase_database_url:
-        scheme = urlsplit(supabase_database_url).scheme.lower()
-        if scheme not in {"postgres", "postgresql"}:
-            raise ValueError("SUPABASE_DATABASE_URL must be a PostgreSQL connection URL.")
+    if not supabase_database_url:
+        raise ValueError(
+            "SUPABASE_DATABASE_URL is required; refusing to use SQLite for bot history."
+        )
+    scheme = urlsplit(supabase_database_url).scheme.lower()
+    if scheme not in {"postgres", "postgresql"}:
+        raise ValueError("SUPABASE_DATABASE_URL must be a PostgreSQL connection URL.")
 
     additional_chat_id = os.getenv("TELEGRAM_ADDITIONAL_CHAT_ID", "@basltek").strip()
     return Settings(
@@ -135,5 +138,5 @@ def load_settings() -> Settings:
         telegram_additional_chat_id=(
             _normalize_telegram_chat_id(additional_chat_id) if additional_chat_id else None
         ),
-        supabase_database_url=supabase_database_url or None,
+        supabase_database_url=supabase_database_url,
     )

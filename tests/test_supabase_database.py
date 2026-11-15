@@ -42,6 +42,18 @@ class SupabaseDatabaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "PostgreSQL connection URL"):
                 load_settings()
 
+    def test_missing_supabase_url_fails_closed_instead_of_using_sqlite(self) -> None:
+        required_env = {
+            "OPENROUTER_API_KEY": "test",
+            "TELEGRAM_BOT_TOKEN": "test",
+            "TELEGRAM_CHAT_ID": "@test",
+            "TELEGRAM_CHANNEL_URL": "https://t.me/test_channel",
+            "TELEGRAM_GROUP_URL": "https://t.me/test_group",
+        }
+        with patch.dict(os.environ, required_env, clear=True):
+            with self.assertRaisesRegex(ValueError, "refusing to use SQLite"):
+                load_settings()
+
     def test_postgres_adapter_translates_qmark_parameters(self) -> None:
         raw_connection = Mock()
 

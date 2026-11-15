@@ -199,7 +199,7 @@ def _publish_cycle(
         database.mark_initial_backlog_skipped(first_scan_backlog)
 
     logger.info(
-        "Cycle finished at %s. New posts: %s; posted stories in SQLite: %s.",
+        "Cycle finished at %s. New posts: %s; posted stories in history database: %s.",
         datetime.now(timezone.utc).isoformat(timespec="seconds"),
         published,
         database.posted_count(),
