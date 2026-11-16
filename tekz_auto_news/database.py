@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
+from psycopg_pool import ConnectionPool
 from psycopg.rows import dict_row
 
 from tekz_auto_news.models import NewsArticle
@@ -34,6 +36,13 @@ def _fingerprint(title: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def _postgres_sslmode(database_url: str) -> str:
+    requested = (conninfo_to_dict(database_url).get("sslmode") or "").lower()
+    if requested in {"require", "verify-ca", "verify-full"}:
+        return requested
+    return "require"
+
+
 class NewsDatabase:
     """Persistent article history and duplicate guard."""
 
@@ -41,18 +50,47 @@ class NewsDatabase:
         self.path = path
         self.database_url = database_url.strip() if database_url else None
         self.backend = "supabase" if self.database_url else "sqlite"
+        self._pool: ConnectionPool | None = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
-        if self.database_url and self.path.is_file():
-            self.migrate_sqlite_history(self.path)
+        if self.database_url:
+            try:
+                self._pool = ConnectionPool(
+                    conninfo=self.database_url,
+                    kwargs={
+                        "row_factory": dict_row,
+                        "sslmode": _postgres_sslmode(self.database_url),
+                    },
+                    min_size=1,
+                    max_size=4,
+                    timeout=10,
+                    open=False,
+                )
+                self._pool.open(wait=True, timeout=10)
+            except Exception:
+                self.close()
+                raise RuntimeError(
+                    "Could not connect to Supabase PostgreSQL. Check the project connection URL and network access."
+                ) from None
+        try:
+            self._initialize()
+        except Exception:
+            self.close()
+            raise
 
     def _connect(self) -> Any:
         if self.database_url:
-            return _PostgresConnection(self.database_url)
+            if self._pool is None:
+                raise RuntimeError("Supabase PostgreSQL connection pool is not available.")
+            return _PostgresConnection(self._pool.connection(timeout=10))
         connection = sqlite3.connect(self.path, timeout=20)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 20000")
         return connection
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.close()
+            self._pool = None
 
     def _initialize(self) -> None:
         if self.database_url:
@@ -281,7 +319,7 @@ class NewsDatabase:
                 ),
             )
             if cursor.rowcount != 1:
-                raise RuntimeError("Could not mark the published article in SQLite.")
+                raise RuntimeError("Could not mark the published article in the history database.")
 
     def mark_skipped(self, article: NewsArticle, reason: str) -> None:
         self._update_status(article, "skipped", reason[:800])
@@ -646,25 +684,25 @@ class NewsDatabase:
 class _PostgresConnection:
     """Small adapter for the qmark SQL already used by the SQLite implementation."""
 
-    def __init__(self, database_url: str) -> None:
-        try:
-            self._connection = psycopg.connect(database_url, row_factory=dict_row)
-        except psycopg.Error:
-            raise RuntimeError(
-                "Could not connect to Supabase PostgreSQL. Check the project connection URL and network access."
-            ) from None
+    def __init__(self, pooled_connection: Any) -> None:
+        self._pooled_connection = pooled_connection
+        self._connection: Any | None = None
 
     def __enter__(self) -> "_PostgresConnection":
-        self._connection.__enter__()
+        self._connection = self._pooled_connection.__enter__()
         return self
 
     def __exit__(self, exc_type: Any, exc_value: Any, traceback: Any) -> Any:
-        return self._connection.__exit__(exc_type, exc_value, traceback)
+        return self._pooled_connection.__exit__(exc_type, exc_value, traceback)
 
     def execute(self, query: str, params: tuple[Any, ...] = ()) -> Any:
+        if self._connection is None:
+            raise RuntimeError("PostgreSQL connection must be entered before executing queries.")
         return self._connection.execute(query.replace("?", "%s"), params)
 
     def executemany(self, query: str, params: list[tuple[Any, ...]]) -> Any:
+        if self._connection is None:
+            raise RuntimeError("PostgreSQL connection must be entered before executing queries.")
         cursor = self._connection.cursor()
         cursor.executemany(query.replace("?", "%s"), params)
         return cursor

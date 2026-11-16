@@ -6,4 +6,4 @@ feedparser
 openai
 python-dotenv
 requests
-psycopg[binary]
+psycopg[binary,pool]>=3.2

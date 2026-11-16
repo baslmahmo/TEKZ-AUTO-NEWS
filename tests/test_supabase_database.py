@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from psycopg.rows import dict_row
 
 from tekz_auto_news.config import load_settings
-from tekz_auto_news.database import NewsDatabase, _PostgresConnection
+from tekz_auto_news.database import NewsDatabase, _PostgresConnection, _postgres_sslmode
 
 
 class SupabaseDatabaseTests(unittest.TestCase):
@@ -54,21 +54,64 @@ class SupabaseDatabaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "refusing to use SQLite"):
                 load_settings()
 
+    def test_supabase_ssl_is_required_without_weakening_stronger_modes(self) -> None:
+        self.assertEqual(
+            _postgres_sslmode("postgresql://example.invalid/db"),
+            "require",
+        )
+        self.assertEqual(
+            _postgres_sslmode("postgresql://example.invalid/db?sslmode=disable"),
+            "require",
+        )
+        self.assertEqual(
+            _postgres_sslmode("postgresql://example.invalid/db?sslmode=verify-full"),
+            "verify-full",
+        )
+
     def test_postgres_adapter_translates_qmark_parameters(self) -> None:
         raw_connection = Mock()
+        pooled_connection = Mock()
+        pooled_connection.__enter__ = Mock(return_value=raw_connection)
+        pooled_connection.__exit__ = Mock(return_value=False)
 
-        with patch("tekz_auto_news.database.psycopg.connect", return_value=raw_connection) as connect:
-            connection = _PostgresConnection("postgresql://example.invalid/db")
+        with _PostgresConnection(pooled_connection) as connection:
             connection.execute("SELECT * FROM articles WHERE id = ?", (7,))
 
-        connect.assert_called_once_with(
-            "postgresql://example.invalid/db",
-            row_factory=dict_row,
-        )
         raw_connection.execute.assert_called_once_with(
             "SELECT * FROM articles WHERE id = %s",
             (7,),
         )
+        pooled_connection.__enter__.assert_called_once()
+        pooled_connection.__exit__.assert_called_once()
+
+    def test_supabase_startup_does_not_import_or_modify_sqlite_history(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "legacy.sqlite"
+            with sqlite3.connect(source_path) as source:
+                source.execute(
+                    "CREATE TABLE articles (article_url TEXT PRIMARY KEY, original_title TEXT)"
+                )
+                source.execute(
+                    "INSERT INTO articles VALUES (?, ?)",
+                    ("https://example.com/kept", "Existing local history"),
+                )
+
+            with (
+                patch("tekz_auto_news.database.ConnectionPool") as pool_factory,
+                patch.object(NewsDatabase, "_initialize_postgres"),
+                patch.object(NewsDatabase, "migrate_sqlite_history") as migrate,
+            ):
+                database = NewsDatabase(source_path, "postgresql://example.invalid/db")
+                database.close()
+
+            migrate.assert_not_called()
+            pool_factory.return_value.open.assert_called_once_with(wait=True, timeout=10)
+            with sqlite3.connect(source_path) as source:
+                row = source.execute(
+                    "SELECT original_title FROM articles WHERE article_url = ?",
+                    ("https://example.com/kept",),
+                ).fetchone()
+            self.assertEqual(row[0], "Existing local history")
 
     def test_sqlite_history_migration_preserves_rows_without_overwriting(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -138,6 +181,7 @@ class SupabaseDatabaseTests(unittest.TestCase):
 
             database = NewsDatabase.__new__(NewsDatabase)
             database.database_url = "postgresql://example.invalid/db"
+            database._pool = Mock()
             postgres = Mock()
             postgres.__enter__ = Mock(return_value=postgres)
             postgres.__exit__ = Mock(return_value=False)

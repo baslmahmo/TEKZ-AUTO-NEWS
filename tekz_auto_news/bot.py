@@ -281,6 +281,7 @@ def main() -> None:
         if args.test_one_post:
             logger.info("One-post test enabled: the first cycle is limited to one article.")
     except Exception as exc:
+        database.close()
         logger.error("Could not verify Telegram bot access: %s", _safe_error_message(exc, settings))
         raise SystemExit(1) from None
 
@@ -334,6 +335,7 @@ def main() -> None:
         listener_stop.set()
         _wake_event.set()
         listener.join(timeout=2)
+        database.close()
 
     logger.info("TEKZ-AUTO-NEWS stopped cleanly.")
 
